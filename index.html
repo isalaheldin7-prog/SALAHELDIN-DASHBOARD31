@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trading Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root{
+--bg:#0a0a0f;--card:#111118;--border:#1f1f2a;
+--primary:#8b5cf6;--green:#10b981;--red:#ef4444;
+--blue:#38bdf8;--text:#fff;--muted:#9ca3af;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui;padding:16px}
+
+.menu-btn{position:fixed;top:16px;left:16px;width:34px;height:28px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;z-index:2000}
+.menu-btn span{height:4px;background:#fff;border-radius:2px}
+
+.sidebar{position:fixed;top:0;left:-260px;width:260px;height:100%;background:var(--card);border-right:1px solid var(--border);padding:20px;transition:.3s;z-index:1500;overflow-y:auto;}
+.sidebar.active{left:0}
+.sidebar a{display:block;color:#fff;text-decoration:none;padding:12px 0;border-bottom:1px solid var(--border)}
+.sidebar a:hover{color:var(--primary)}
+
+.tabs{display:flex;gap:10px;margin-bottom:16px}
+.tab{padding:10px 16px;background:var(--card);border-radius:8px;cursor:pointer}
+.tab.active{background:var(--primary)}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+
+input,select,button,textarea{
+width:100%;padding:10px;margin-top:6px;
+background:#0f0f16;border:1px solid var(--border);
+color:#fff;border-radius:8px
+}
+textarea{resize:vertical}
+button{background:var(--primary);border:none;font-weight:bold;cursor:pointer}
+
+table{width:100%;border-collapse:collapse;font-size:11px}
+th,td{padding:8px;border-bottom:1px solid var(--border);text-align:center}
+
+.calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{
+aspect-ratio:1;border-radius:8px;
+display:flex;flex-direction:column;
+align-items:center;justify-content:center;
+font-size:11px;text-align:center;
+}
+.day small{opacity:.8;font-size:10px}
+.profit{color:var(--green)}
+.loss{color:var(--red)}
+</style>
+</head>
+<body>
+
+<div class="menu-btn" id="menuBtn"><span></span><span></span><span></span></div>
+
+<div class="sidebar" id="sidebar">
+<a href="#" data-tab="dash">Dashboard</a>
+<a href="#" data-tab="addTrade">تسجيل الصفقة</a>
+<a href="#" data-tab="tradeLog">سجل الصفقات</a>
+<a href="#" data-tab="calendar">Calendar</a>
+</div>
+
+<!-- Tabs content -->
+<div id="dash" class="section">
+<div class="stats">
+<div class="card"><span>صافي الربح</span><b id="net">0</b></div>
+<div class="card"><span>عدد الصفقات</span><b id="count">0</b></div>
+<div class="card"><span>الربح</span><b id="profit">0</b></div>
+<div class="card"><span>الخسارة</span><b id="loss">0</b></div>
+</div>
+<div class="card"><canvas id="chart"></canvas></div>
+</div>
+
+<div id="addTrade" class="section" style="display:none">
+<div class="card">
+<select id="market">
+<option>Forex</option>
+<option>Crypto</option>
+<option>Futures</option>
+<option>Options</option>
+</select>
+<input id="symbol" placeholder="الرمز">
+<select id="session">
+<option>Asia</option>
+<option>London</option>
+<option>New York AM</option>
+<option>New York PM</option>
+</select>
+<select id="type">
+<option value="buy">شراء</option>
+<option value="sell">بيع</option>
+</select>
+<input id="entry" placeholder="دخول">
+<input id="exit" placeholder="خروج">
+<input id="size" placeholder="الحجم">
+<input type="date" id="tradeDate">
+<input id="strategy" placeholder="الاستراتيجية">
+<input id="psychology" placeholder="الحالة النفسية">
+<button onclick="addTrade()">إضافة / تعديل الصفقة</button>
+</div>
+</div>
+
+<div id="tradeLog" class="section" style="display:none">
+<div class="card" style="max-height:70vh;overflow:auto;">
+<table>
+<thead>
+<tr>
+<th>السوق</th><th>الرمز</th><th>الجلسة</th><th>نوع</th>
+<th>دخول</th><th>خروج</th><th>الحجم</th>
+<th>PNL</th><th>تاريخ</th><th>الاستراتيجية</th><th>الحالة النفسية</th><th>تعديل</th>
+</tr>
+</thead>
+<tbody id="list"></tbody>
+</table>
+</div>
+</div>
+
+<div id="calendar" class="section" style="display:none">
+<div class="card">
+<div class="calendar" id="cal"></div>
+</div>
+</div>
+
+<script>
+const sidebar = document.getElementById("sidebar");
+const menuBtn = document.getElementById("menuBtn");
+menuBtn.onclick = () => sidebar.classList.toggle("active");
+
+// التبديل بين التبويبات
+document.querySelectorAll(".sidebar a").forEach(a=>{
+    a.onclick=e=>{
+        e.preventDefault();
+        const tab=a.dataset.tab;
+        document.querySelectorAll(".section").forEach(s=>s.style.display="none");
+        document.getElementById(tab).style.display="block";
+        sidebar.classList.remove("active");
+    }
+});
+
+let trades=JSON.parse(localStorage.trades||"[]");
+let editIndex = null;
+
+const list=document.getElementById("list");
+const net=document.getElementById("net");
+const count=document.getElementById("count");
+const profitEl=document.getElementById("profit");
+const lossEl=document.getElementById("loss");
+const cal=document.getElementById("cal");
+
+const chart=new Chart(document.getElementById("chart"),{
+type:"line",
+data:{labels:[],datasets:[{data:[],borderColor:"#8b5cf6"}]},
+options:{plugins:{legend:{display:false}}}
+});
+
+function renderCalendar(){
+cal.innerHTML="";
+const now=new Date();
+const y=now.getFullYear();
+const m=now.getMonth();
+const firstDay=new Date(y,m,1).getDay();
+const daysInMonth=new Date(y,m+1,0).getDate();
+
+for(let i=0;i<firstDay;i++) cal.appendChild(document.createElement("div"));
+
+for(let d=1;d<=daysInMonth;d++){
+const dateStr=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+const dayTrades=trades.filter(t=>t.date===dateStr);
+let pnl=0; dayTrades.forEach(t=>pnl+=t.pnl);
+const box=document.createElement("div");
+box.className="day";
+box.innerHTML=`<b>${d}</b><small>${dayTrades.length} صفقات</small><small>${pnl.toFixed(0)}</small>`;
+box.style.background=pnl>0?"#10b981":pnl<0?"#ef4444":dayTrades.length?"#38bdf8":"#0f0f16";
+cal.appendChild(box);
+}
+}
+
+function render(){
+let profit=0,loss=0;
+list.innerHTML="";
+trades.forEach((t,i)=>{
+if(t.pnl>0)profit+=t.pnl;else loss+=Math.abs(t.pnl);
+list.innerHTML+=`
+<tr class="${t.pnl>=0?'profit':'loss'}">
+<td>${t.market}</td><td>${t.symbol}</td><td>${t.session}</td><td>${t.type}</td>
+<td>${t.entry}</td><td>${t.exit}</td><td>${t.size}</td><td>${t.pnl.toFixed(2)}</td>
+<td>${t.date}</td><td>${t.strategy}</td><td>${t.psychology}</td>
+<td><button onclick="editTrade(${i})">✏️</button></td>
+</tr>`;
+});
+
+net.textContent=(profit-loss).toFixed(2);
+count.textContent=trades.length;
+profitEl.textContent=profit.toFixed(2);
+lossEl.textContent=loss.toFixed(2);
+
+const sortedTrades=[...trades].sort((a,b)=>new Date(a.date)-new Date(b.date));
+chart.data.labels=sortedTrades.map((_,i)=>i+1);
+chart.data.datasets[0].data=sortedTrades.map(t=>t.pnl);
+chart.update();
+
+renderCalendar();
+}
+
+function addTrade(){
+const e=+entry.value, x=+exit.value, s=+size.value;
+if(!e||!x||!s) return;
+const pnl=type.value==="buy"?(x-e)*s:(e-x)*s;
+const dateVal=tradeDate.value||new Date().toISOString().split("T")[0];
+const trade={market:market.value,symbol:symbol.value,session:session.value,type:type.value,entry:e,exit:x,size:s,pnl,date:dateVal,strategy:strategy.value,psychology:psychology.value};
+if(editIndex!==null){trades[editIndex]=trade;editIndex=null;}else{trades.push(trade);}
+localStorage.trades=JSON.stringify(trades);
+render();
+entry.value=""; exit.value=""; size.value=""; tradeDate.value=""; strategy.value=""; psychology.value="";
+}
+
+function editTrade(i){
+const t=trades[i]; market.value=t.market; symbol.value=t.symbol; session.value=t.session; type.value=t.type;
+entry.value=t.entry; exit.value=t.exit; size.value=t.size; tradeDate.value=t.date; strategy.value=t.strategy; psychology.value=t.psychology; editIndex=i;
+}
+
+render();
+</script>
+</body>
+</html>
